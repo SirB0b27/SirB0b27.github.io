@@ -58,10 +58,10 @@ async function run(fn){
 async function verifySession(){
  if(!token){state('request');throw Error('No session')}
  const status=await call('status',{token});
- if(status.ok!==true||status.authenticated!==true||typeof status.subjectId!=='string'){
+ if(status.ok!==true||status.authenticated!==true){
   token=null;state('request');throw Error('Session not authenticated');
  }
- el('identity').textContent='Authenticated identity: '+status.subjectId;
+ el('identity').textContent='Authenticated: registered V2 Admin account';
  state('signed');
 }
 el('requestButton').onclick=()=>run(async()=>{
