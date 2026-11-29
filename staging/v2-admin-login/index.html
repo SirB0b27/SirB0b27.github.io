@@ -27,7 +27,12 @@ button:disabled{opacity:.55;cursor:progress}.secondary{background:transparent}#m
 <input id="code" autocomplete="one-time-code" autocapitalize="off" spellcheck="false" maxlength="32" minlength="32" type="text">
 <button id="verifyButton">Verify and sign in</button>
 </section>
-<section id="signed" hidden><p>You're signed in to the V2 staging Admin session.</p>
+<section id="signed" hidden>
+<h2 style="margin-bottom:8px">V2 Admin session</h2>
+<p id="identity" aria-live="polite"></p>
+<p id="expires"></p>
+<p>Authenticated read-only landing preview. Existing Admin policies and management controls are <strong>not connected</strong> to this V2 session yet.</p>
+<button id="refreshButton" class="secondary">Recheck session</button>
 <button id="logoutButton" class="secondary">Sign out</button>
 </section>
 <p id="message" role="status" aria-live="polite"></p>
@@ -50,6 +55,15 @@ async function run(fn){
  try{await fn()}catch(e){message('The staging sign-in service is unavailable or the request could not be completed.')}
  finally{busy=false;for(const b of document.querySelectorAll('button'))b.disabled=false;}
 }
+async function verifySession(){
+ if(!token){state('request');throw Error('No session')}
+ const status=await call('status',{token});
+ if(status.ok!==true||status.authenticated!==true||typeof status.subjectId!=='string'){
+  token=null;state('request');throw Error('Session not authenticated');
+ }
+ el('identity').textContent='Authenticated identity: '+status.subjectId;
+ state('signed');
+}
 el('requestButton').onclick=()=>run(async()=>{
  await call('request',{});state('verify');
  message('If sign-in is available, check the registered Admin mailbox. The code expires after 10 minutes.');
@@ -59,8 +73,20 @@ el('verifyButton').onclick=()=>run(async()=>{
  if(code.length!==32){message('Enter the complete 32-character code.');return}
  const result=await call('complete',{code});
  el('code').value='';
- if(result.ok===true&&/^[a-f0-9]{96}$/i.test(result.token)){token=result.token;state('signed');message('Sign-in confirmed.');}
+ if(result.ok===true&&/^[a-f0-9]{96}$/i.test(result.token)){
+  token=result.token;
+  try{
+   await verifySession();
+   const seconds=Number(result.expiresInSeconds);
+   el('expires').textContent=Number.isFinite(seconds)&&seconds>0?'Session lifetime: '+Math.ceil(seconds/60)+' minutes':'Session is temporary.';
+   message('Email code confirmed and session authenticated.');
+  }catch(e){token=null;state('request');message('The sign-in session could not be verified.');}
+ }
  else{message('That code was invalid, used, or expired.');}
+});
+el('refreshButton').onclick=()=>run(async()=>{
+ try{await verifySession();message('Session is still authenticated.')}
+ catch(e){message('Session is expired or no longer authenticated.')}
 });
 el('logoutButton').onclick=()=>run(async()=>{
  const t=token;token=null;state('request');message('Signed out of this tab.');
