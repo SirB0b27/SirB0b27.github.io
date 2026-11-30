@@ -34,6 +34,9 @@ button:disabled{opacity:.55;cursor:progress}.secondary{background:transparent}#m
 <p>Authenticated read-only landing preview. Account editing and Admin policy changes are <strong>not available</strong> through V2.</p>
 <p id="adminAccess" aria-live="polite">Admin workspace access has not been checked.</p>
 <button id="adminAccessButton" class="secondary">Check read-only Admin access</button>
+<button id="directoryButton" class="secondary">Load read-only user directory</button>
+<p id="directoryStatus" aria-live="polite">Directory has not been requested.</p>
+<div id="directoryResults" hidden></div>
 <button id="refreshButton" class="secondary">Recheck session</button>
 <button id="logoutButton" class="secondary">Sign out</button>
 </section>
@@ -61,11 +64,61 @@ async function verifySession(){
  if(!token){state('request');throw Error('No session')}
  const status=await call('status',{token});
  if(status.ok!==true||status.authenticated!==true){
-  token=null;state('request');throw Error('Session not authenticated');
+  token=null;clearDirectory();state('request');throw Error('Session not authenticated');
  }
  el('identity').textContent='Authenticated: registered V2 Admin account';
  el('adminAccess').textContent='Admin read-only access has not yet been checked.';
+ clearDirectory();
  state('signed');
+}
+function clearDirectory(){
+ const host=el('directoryResults');
+ host.replaceChildren();
+ host.hidden=true;
+ el('directoryStatus').textContent='Directory has not been requested.';
+}
+async function loadDirectory(){
+ if(!token){clearDirectory();state('request');return;}
+ clearDirectory();
+ el('directoryStatus').textContent='Checking protected directory access…';
+ try{
+  const response=await fetch('https://github-private-workspaces-v2-staging.hemanth2355.workers.dev/__v2/admin/directory',{
+   method:'POST',mode:'cors',cache:'no-store',credentials:'omit',referrerPolicy:'no-referrer',
+   headers:{'Content-Type':'application/json'},body:JSON.stringify({token})
+  });
+  if(response.status===503){el('directoryStatus').textContent='Admin directory is disabled in staging.';return;}
+  if(response.status===403){el('directoryStatus').textContent='Directory permission denied.';return;}
+  if(!response.ok)throw Error('Unavailable');
+  const data=await response.json();
+  const spaces=['Portfolio','Personal','Admin','Chatting Chaunties','D&D','Friendsgiving (Future)'];
+  if(data?.ok!==true||data.phase!=='3E.30'||data.readOnly!==true||
+     data.accountMutationEnabled!==false||data.emailSent!==false||
+     !Array.isArray(data.workspaces)||JSON.stringify(data.workspaces)!==JSON.stringify(spaces)||
+     !Array.isArray(data.users)||!Number.isSafeInteger(data.totalUsers)||
+     data.totalUsers!==data.users.length||data.totalUsers>500)throw Error('Invalid directory');
+  const table=document.createElement('table');
+  table.style.cssText='width:100%;font-size:.82rem;border-collapse:collapse;margin-top:12px';
+  const head=document.createElement('thead'),header=document.createElement('tr');
+  for(const name of ['Name','Email','Account',...spaces]){
+   const th=document.createElement('th');th.textContent=name;th.style.cssText='text-align:left;padding:7px;border-bottom:1px solid #60758e';header.append(th);
+  }
+  head.append(header);table.append(head);
+  const body=document.createElement('tbody');
+  for(const person of data.users){
+   if(!person||typeof person.name!=='string'||typeof person.email!=='string'||
+      !['verified_active','pending_or_inactive','not_configured'].includes(person.accountStatus)||
+      !person.workspaceRoles||spaces.some(w=>!['Admin','User','None'].includes(person.workspaceRoles[w])))throw Error('Invalid user record');
+   const tr=document.createElement('tr');
+   for(const value of [person.name,person.email,person.accountStatus,...spaces.map(w=>person.workspaceRoles[w])]){
+    const td=document.createElement('td');td.textContent=value;td.style.cssText='padding:7px;border-bottom:1px solid #34465f;vertical-align:top';tr.append(td);
+   }
+   body.append(tr);
+  }
+  table.append(body);
+  const host=el('directoryResults');
+  host.append(table);host.hidden=false;
+  el('directoryStatus').textContent='Read-only directory loaded for this Admin session: '+data.totalUsers+' people.';
+ }catch(e){clearDirectory();el('directoryStatus').textContent='Directory unavailable or response failed validation.';}
 }
 async function checkAdminAccess(){
  if(!token){state('request');return;}
@@ -108,12 +161,13 @@ el('verifyButton').onclick=()=>run(async()=>{
  else{message('That code was invalid, used, or expired.');}
 });
 el('adminAccessButton').onclick=()=>run(async()=>{await checkAdminAccess()});
+el('directoryButton').onclick=()=>run(async()=>{await loadDirectory()});
 el('refreshButton').onclick=()=>run(async()=>{
  try{await verifySession();await checkAdminAccess();message('Session is still authenticated.')}
  catch(e){message('Session is expired or no longer authenticated.')}
 });
 el('logoutButton').onclick=()=>run(async()=>{
- const t=token;token=null;state('request');message('Signed out of this tab.');
+ const t=token;token=null;clearDirectory();state('request');message('Signed out of this tab.');
  if(t)try{await call('logout',{token:t})}catch(e){}
 });
 })();
