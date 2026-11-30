@@ -8,9 +8,9 @@
 <style>
 :root{color-scheme:dark;font-family:system-ui,-apple-system,Segoe UI,sans-serif;background:#101827;color:#f2f6fc}
 *{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;padding:24px}
-main{width:min(460px,100%);background:#1d2d46;border:1px solid #425b7c;border-radius:18px;padding:32px}
+main{width:min(460px,100%);background:#1d2d46;border:1px solid #425b7c;border-radius:18px;padding:32px;transition:width .15s ease}main.admin-expanded{width:min(1100px,100%)}
 h1{margin:0 0 10px;font-size:1.8rem}p{color:#cad7e9;line-height:1.55}label{display:block;margin-top:20px;margin-bottom:8px;font-size:.92rem}
-input{width:100%;font:inherit;padding:14px;border-radius:9px;background:#121f32;color:#fff;border:1px solid #7c9cc2}
+input,select{width:100%;font:inherit;padding:12px;border-radius:9px;background:#121f32;color:#fff;border:1px solid #7c9cc2}#directoryResults{overflow-x:auto}#directoryResults table{min-width:820px}#directoryFilters{display:flex;flex-wrap:wrap;gap:12px;margin:12px 0}#directoryFilters label{flex:1;min-width:180px;margin:0}#directorySummary{font-size:.92rem}
 button{font:inherit;background:#2c67aa;color:white;border:1px solid #6897ce;padding:12px 16px;border-radius:9px;cursor:pointer;margin-top:14px}
 button:disabled{opacity:.55;cursor:progress}.secondary{background:transparent}#message{min-height:50px}
 [hidden]{display:none!important}small{color:#b8cbe1}
@@ -36,6 +36,8 @@ button:disabled{opacity:.55;cursor:progress}.secondary{background:transparent}#m
 <button id="adminAccessButton" class="secondary">Check read-only Admin access</button>
 <button id="directoryButton" class="secondary">Load read-only user directory</button>
 <p id="directoryStatus" aria-live="polite">Directory has not been requested.</p>
+<p id="directorySummary" aria-live="polite" hidden></p>
+<div id="directoryFilters" hidden><label for="directorySearch">Search members<input id="directorySearch" type="search" autocomplete="off" placeholder="Filter by name, email or workspace"></label><label for="directoryFilter">Account status<select id="directoryFilter"><option value="all">All accounts</option><option value="verified_active">Verified and active</option><option value="pending_or_inactive">Pending or inactive</option><option value="not_configured">Not configured</option></select></label></div>
 <div id="directoryResults" hidden></div>
 <button id="refreshButton" class="secondary">Recheck session</button>
 <button id="logoutButton" class="secondary">Sign out</button>
@@ -48,7 +50,7 @@ button:disabled{opacity:.55;cursor:progress}.secondary{background:transparent}#m
 const base='https://github-private-workspaces-v2-staging.hemanth2355.workers.dev/__v2/auth/';
 let token=null,busy=false;
 const el=id=>document.getElementById(id),message=s=>el('message').textContent=s;
-function state(s){for(const id of ['request','verify','signed'])el(id).hidden=id!==s;}
+function state(s){for(const id of ['request','verify','signed'])el(id).hidden=id!==s;document.querySelector('main').classList.toggle('admin-expanded',s==='signed');}
 async function call(path,payload){
  const response=await fetch(base+path,{method:'POST',mode:'cors',cache:'no-store',credentials:'omit',referrerPolicy:'no-referrer',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
  let v;try{v=await response.json()}catch(e){throw Error('Service unavailable')}
@@ -73,9 +75,23 @@ async function verifySession(){
 }
 function clearDirectory(){
  const host=el('directoryResults');
- host.replaceChildren();
- host.hidden=true;
+ host.replaceChildren();host.hidden=true;
+ el('directorySummary').textContent='';el('directorySummary').hidden=true;
+ el('directorySearch').value='';el('directoryFilter').value='all';
+ el('directoryFilters').hidden=true;
  el('directoryStatus').textContent='Directory has not been requested.';
+}
+function filterDirectory(){
+ const query=el('directorySearch').value.trim().toLocaleLowerCase();
+ const status=el('directoryFilter').value;
+ const entries=el('directoryResults').querySelectorAll('tbody tr');
+ let visible=0;
+ for(const tr of entries){
+  const text=tr.textContent.toLocaleLowerCase();
+  const match=(status==='all'||tr.dataset.accountStatus===status)&&(!query||text.includes(query));
+  tr.hidden=!match;if(match)visible++;
+ }
+ el('directoryStatus').textContent='Showing '+visible+' of '+entries.length+' registered people (read-only).';
 }
 async function loadDirectory(){
  if(!token){clearDirectory();state('request');return;}
@@ -108,7 +124,7 @@ async function loadDirectory(){
    if(!person||typeof person.name!=='string'||typeof person.email!=='string'||
       !['verified_active','pending_or_inactive','not_configured'].includes(person.accountStatus)||
       !person.workspaceRoles||spaces.some(w=>!['Admin','User','None'].includes(person.workspaceRoles[w])))throw Error('Invalid user record');
-   const tr=document.createElement('tr');
+   const tr=document.createElement('tr');tr.dataset.accountStatus=person.accountStatus;
    for(const value of [person.name,person.email,person.accountStatus,...spaces.map(w=>person.workspaceRoles[w])]){
     const td=document.createElement('td');td.textContent=value;td.style.cssText='padding:7px;border-bottom:1px solid #34465f;vertical-align:top';tr.append(td);
    }
@@ -117,7 +133,11 @@ async function loadDirectory(){
   table.append(body);
   const host=el('directoryResults');
   host.append(table);host.hidden=false;
-  el('directoryStatus').textContent='Read-only directory loaded for this Admin session: '+data.totalUsers+' people.';
+  const counts={verified_active:0,pending_or_inactive:0,not_configured:0};
+  for(const person of data.users)counts[person.accountStatus]++;
+  el('directorySummary').textContent='Verified and active: '+counts.verified_active+' · Pending or inactive: '+counts.pending_or_inactive+' · Not configured: '+counts.not_configured;
+  el('directorySummary').hidden=false;el('directoryFilters').hidden=false;
+  filterDirectory();
  }catch(e){clearDirectory();el('directoryStatus').textContent='Directory unavailable or response failed validation.';}
 }
 async function checkAdminAccess(){
@@ -162,6 +182,8 @@ el('verifyButton').onclick=()=>run(async()=>{
 });
 el('adminAccessButton').onclick=()=>run(async()=>{await checkAdminAccess()});
 el('directoryButton').onclick=()=>run(async()=>{await loadDirectory()});
+el('directorySearch').addEventListener('input',filterDirectory);
+el('directoryFilter').addEventListener('change',filterDirectory);
 el('refreshButton').onclick=()=>run(async()=>{
  try{await verifySession();await checkAdminAccess();message('Session is still authenticated.')}
  catch(e){message('Session is expired or no longer authenticated.')}
