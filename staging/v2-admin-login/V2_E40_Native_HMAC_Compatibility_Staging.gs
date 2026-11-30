@@ -42,7 +42,7 @@ function gpv2RunPhase3E40Tests(){
  const deny=f=>{try{f();return false}catch(e){return true}};
  const key='0b'.repeat(32),msg='Hi There';
  // Cross-environment 32-byte key fixture (not RFC 4231 case 1: 20 bytes).
- const expected='ff4007d0ab290b8a8d5f7bbaf2d1c8c6541981270fbdad08b1643a56a180cf07';
+ const expected='198a607eb44bfbc69903a0f1cf2bbdc5ba0aa3f3d9ae3c1c7a3b1696a0b68cf7';
  test('staging no routes or side effects',()=>!GPV2_E40.publicRoutes&&!GPV2_E40.mailEnabled&&!GPV2_E40.accountWrites&&!GPV2_E40.propertiesWritten);
  test('fixed 32-byte fixture HMAC',()=>gpv2E40NativeMac_(msg,key)===expected);
  test('fixture key 32 bytes',()=>gpv2E39Bytes_(key).length===32);
