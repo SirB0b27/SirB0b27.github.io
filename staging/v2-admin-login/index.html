@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex,nofollow">
 <title>V2 Staging — Admin Sign In</title>
 <style>
 :root{color-scheme:dark;font-family:system-ui,-apple-system,Segoe UI,sans-serif;background:#101827;color:#f2f6fc}
@@ -14,24 +15,30 @@ input,select{width:100%;font:inherit;padding:12px;border-radius:9px;background:#
 button{font:inherit;background:#2c67aa;color:white;border:1px solid #6897ce;padding:12px 16px;border-radius:9px;cursor:pointer;margin-top:14px}
 button:disabled{opacity:.55;cursor:progress}.secondary{background:transparent}#message{min-height:50px}
 [hidden]{display:none!important}small{color:#b8cbe1}
+nav{display:flex;gap:8px;flex-wrap:wrap;margin:20px 0}nav button{margin:0}nav [aria-current="page"]{outline:2px solid #a4c9f5}
+.workspace-card{padding:18px;border:1px solid #425b7c;border-radius:12px;margin-top:16px}.workspace-card a{color:#b4d7ff}
+@media(max-width:600px){body{padding:12px}main{padding:20px}nav button{flex:1 1 140px}}
 </style>
 </head>
 <body>
 <main>
 <p style="font-size:.8rem;margin-top:0">GitHub Pages / V2 Staging</p>
 <h1>Admin sign in</h1>
-<p>This staging preview uses a one-time email code sent only to the registered Admin. No password is required.</p>
+<p>This staging preview uses a one-time email code for the registered Admin. Sign-in and Admin reads remain disabled until separately enabled and tested by the owner.</p>
 <section id="request"><button id="requestButton">Send sign-in code</button></section>
-<section id="verify" hidden>
+<form id="verify" hidden>
 <label for="code">32-character sign-in code</label>
 <input id="code" autocomplete="one-time-code" autocapitalize="off" spellcheck="false" maxlength="32" minlength="32" type="text">
-<button id="verifyButton">Verify and sign in</button>
-</section>
+<button id="verifyButton" type="submit">Verify and sign in</button>
+</form>
 <section id="signed" hidden>
 <h2 style="margin-bottom:8px">V2 Admin session</h2>
 <p id="identity" aria-live="polite"></p>
 <p id="expires"></p>
 <p>Authenticated read-only landing preview. Account editing and Admin policy changes are <strong>not available</strong> through V2.</p>
+<nav id="workspaceNavigation" aria-label="Staging workspaces"></nav>
+<section id="workspaceInfo" class="workspace-card" aria-labelledby="workspaceTitle"><h2 id="workspaceTitle">Workspace overview</h2><p id="workspaceDescription"></p><div id="workspaceLinks"></div></section>
+<section id="adminWorkspace" hidden>
 <p id="adminAccess" aria-live="polite">Admin workspace access has not been checked.</p>
 <button id="adminAccessButton" class="secondary">Check read-only Admin access</button>
 <button id="directoryButton" class="secondary">Load read-only user directory</button>
@@ -39,6 +46,7 @@ button:disabled{opacity:.55;cursor:progress}.secondary{background:transparent}#m
 <p id="directorySummary" aria-live="polite" hidden></p>
 <div id="directoryFilters" hidden><label for="directorySearch">Search members<input id="directorySearch" type="search" autocomplete="off" placeholder="Filter by name, email or workspace"></label><label for="directoryFilter">Account status<select id="directoryFilter"><option value="all">All accounts</option><option value="verified_active">Verified and active</option><option value="pending_or_inactive">Pending or inactive</option><option value="not_configured">Not configured</option></select></label></div>
 <div id="directoryResults" hidden></div>
+</section>
 <button id="refreshButton" class="secondary">Recheck session</button>
 <button id="logoutButton" class="secondary">Sign out</button>
 </section>
@@ -48,13 +56,91 @@ button:disabled{opacity:.55;cursor:progress}.secondary{background:transparent}#m
 <script>
 (()=>{'use strict';
 const base='https://github-private-workspaces-v2-staging.hemanth2355.workers.dev/__v2/auth/';
-let token=null,busy=false;
+let token=null,busy=false,sessionEpoch=0,expiryTimer=null,expiresAt=0;
+const spaces=['Portfolio','Personal','Admin','Chatting Chaunties','D&D','Friendsgiving (Future)'];
+const plannedWorkspaces=[
+ ['overview','Overview','The staging adapter supports the existing read-only Admin routes. Each request still requires server authorization. Other V2 workspaces need reviewed authenticated routes.'],
+ ['admin','Admin Directory','Read-only status and directory requests use the implemented staging routes. Server gates and permissions control access.'],
+ ['portfolio','Portfolio','V2 integration is pending. The existing Portfolio presentation is preserved.'],
+ ['personal','Personal','V2 integration is pending. The existing Personal presentation is preserved.'],
+ ['birthdays','Birthdays','V2 survey routes and catalog-to-person/question validation are pending. The separate response store is prepared for manual installation.'],
+ ['dnd','D&D Vault','Private storage helpers exist. Authenticated routes and the complete character-sheet interface are pending.'],
+ ['legacy','Legacy Site','Private comparison snapshots are prepared. The authenticated comparison route and its feature gate still need review.'],
+ ['invitations','Invitations','Invitation enrollment and delivery are unavailable here. No real emails or account changes can be initiated from this screen.'],
+ ['preferences','Preferences','Authenticated preference routes and global appearance handling are pending.'],
+ ['friendsgiving','Friendsgiving','This remains the final release milestone and is disabled.']
+];
 const el=id=>document.getElementById(id),message=s=>el('message').textContent=s;
 function state(s){for(const id of ['request','verify','signed'])el(id).hidden=id!==s;document.querySelector('main').classList.toggle('admin-expanded',s==='signed');}
+async function post(url,payload){
+ const abort=new AbortController(),timer=setTimeout(()=>abort.abort(),15000);
+ try{return await fetch(url,{method:'POST',mode:'cors',cache:'no-store',credentials:'omit',redirect:'error',referrerPolicy:'no-referrer',signal:abort.signal,headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)})}
+ finally{clearTimeout(timer)}
+}
 async function call(path,payload){
- const response=await fetch(base+path,{method:'POST',mode:'cors',cache:'no-store',credentials:'omit',referrerPolicy:'no-referrer',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
- let v;try{v=await response.json()}catch(e){throw Error('Service unavailable')}
- if(!response.ok)throw Error('Service unavailable');return v;
+ const response=await post(base+path,payload);
+ if(!response.ok)throw Error('Service unavailable');
+ return await response.json();
+}
+function clearSession(){
+ token=null;expiresAt=0;sessionEpoch++;clearTimeout(expiryTimer);expiryTimer=null;
+ el('code').value='';el('identity').textContent='';el('expires').textContent='';
+ el('adminAccess').textContent='Admin workspace access has not been checked.';
+ clearDirectory();showWorkspace('overview');state('request');
+}
+function requireSession(){
+ if(!token||Date.now()>=expiresAt){clearSession();throw Error('Session expired')}
+ return {token,epoch:sessionEpoch};
+}
+function current(session){return token===session.token&&sessionEpoch===session.epoch&&Date.now()<expiresAt}
+function validateDirectory(data){
+ if(data?.ok!==true||data.phase!=='3E.30'||data.readOnly!==true||data.accountMutationEnabled!==false||data.emailSent!==false||
+    !Array.isArray(data.workspaces)||JSON.stringify(data.workspaces)!==JSON.stringify(spaces)||
+    !Array.isArray(data.users)||!Number.isSafeInteger(data.totalUsers)||data.totalUsers!==data.users.length||data.totalUsers>500)
+  throw Error('Invalid directory');
+ for(const p of data.users)if(!p||typeof p.name!=='string'||typeof p.email!=='string'||
+    !['verified_active','pending_or_inactive','not_configured'].includes(p.accountStatus)||
+    !p.workspaceRoles||spaces.some(w=>!['Admin','User','None'].includes(p.workspaceRoles[w])))throw Error('Invalid user record');
+ return data;
+}
+// Closure-only adapter: capabilities describe implemented reads, not a role grant.
+// The server authorizes every call. No token is published to window or storage.
+const service=Object.freeze({
+ getCapabilities:()=>Object.freeze({admin:true}),
+ async invoke(action){
+  const paths={'admin.directory':'directory','admin.status':'status'};
+  if(!Object.prototype.hasOwnProperty.call(paths,action))throw Error('Workspace route unavailable');
+  const session=requireSession();
+  const response=await post(base.replace('/auth/','/admin/')+paths[action],{token:session.token});
+  if(!current(session))throw Error('Stale session');
+  if(response.status===401){clearSession();throw Error('Session expired')}
+  if(response.status===503)throw Error('Read service disabled');
+  if(response.status===403)throw Error('Read permission denied');
+  if(!response.ok)throw Error('Read unavailable');
+  const data=await response.json();
+  if(!current(session))throw Error('Stale session');
+  if(action==='admin.directory'){
+   validateDirectory(data);
+   return {people:data.users.map(p=>({name:p.name,email:p.email,status:p.accountStatus,roles:{...p.workspaceRoles}}))};
+  }
+  if(data?.ok!==true||data.authenticated!==true||data.adminReadOnly!==true||
+     !Number.isSafeInteger(data.directoryCount)||data.directoryCount<0||data.directoryCount>500||
+     data.policyEditingEnabled!==false||data.accountMutationEnabled!==false)throw Error('Invalid status');
+  return data;
+ }
+});
+function showWorkspace(key){
+ const item=plannedWorkspaces.find(x=>x[0]===key)||plannedWorkspaces[0];
+ el('workspaceTitle').textContent=item[1];el('workspaceDescription').textContent=item[2];
+ el('adminWorkspace').hidden=item[0]!=='admin';
+ for(const b of el('workspaceNavigation').children)b.setAttribute('aria-current',b.dataset.workspace===item[0]?'page':'false');
+ const links=el('workspaceLinks');links.replaceChildren();
+ if(['portfolio','personal'].includes(item[0])){
+  const link=document.createElement('a');link.textContent='Open existing '+item[1]+' sign-in';
+  // Preserve the original site's sign-in destination. No V2 session is forwarded.
+  link.href='https://script.google.com/macros/s/AKfycbwktRN7wZNTEOQ4Hn_46BTtroswpBwEXjfBQJ05jF07YgSso4dB7Hu6jk_CrP8AFjjZIA/exec?workspace='+item[1];
+  link.target='_blank';link.rel='noopener noreferrer';links.append(link);
+ }
 }
 async function run(fn){
  if(busy)return;busy=true;
@@ -63,15 +149,13 @@ async function run(fn){
  finally{busy=false;for(const b of document.querySelectorAll('button'))b.disabled=false;}
 }
 async function verifySession(){
- if(!token){state('request');throw Error('No session')}
- const status=await call('status',{token});
- if(status.ok!==true||status.authenticated!==true){
-  token=null;clearDirectory();state('request');throw Error('Session not authenticated');
- }
- el('identity').textContent='Authenticated: registered V2 Admin account';
+ const session=requireSession();clearDirectory();
  el('adminAccess').textContent='Admin read-only access has not yet been checked.';
- clearDirectory();
- state('signed');
+ try{
+  const status=await call('status',{token:session.token});
+  if(!current(session)||status.ok!==true||status.authenticated!==true)throw Error('Session not authenticated');
+  el('identity').textContent='Authenticated: registered V2 Admin account';state('signed');
+ }catch(e){clearSession();throw e}
 }
 function clearDirectory(){
  const host=el('directoryResults');
@@ -94,92 +178,54 @@ function filterDirectory(){
  el('directoryStatus').textContent='Showing '+visible+' of '+entries.length+' registered people (read-only).';
 }
 async function loadDirectory(){
- if(!token){clearDirectory();state('request');return;}
- clearDirectory();
- el('directoryStatus').textContent='Checking protected directory access…';
+ clearDirectory();el('directoryStatus').textContent='Checking protected directory access…';
  try{
-  const response=await fetch('https://github-private-workspaces-v2-staging.hemanth2355.workers.dev/__v2/admin/directory',{
-   method:'POST',mode:'cors',cache:'no-store',credentials:'omit',referrerPolicy:'no-referrer',
-   headers:{'Content-Type':'application/json'},body:JSON.stringify({token})
-  });
-  if(response.status===503){el('directoryStatus').textContent='Admin directory is disabled in staging.';return;}
-  if(response.status===403){el('directoryStatus').textContent='Directory permission denied.';return;}
-  if(!response.ok)throw Error('Unavailable');
-  const data=await response.json();
-  const spaces=['Portfolio','Personal','Admin','Chatting Chaunties','D&D','Friendsgiving (Future)'];
-  if(data?.ok!==true||data.phase!=='3E.30'||data.readOnly!==true||
-     data.accountMutationEnabled!==false||data.emailSent!==false||
-     !Array.isArray(data.workspaces)||JSON.stringify(data.workspaces)!==JSON.stringify(spaces)||
-     !Array.isArray(data.users)||!Number.isSafeInteger(data.totalUsers)||
-     data.totalUsers!==data.users.length||data.totalUsers>500)throw Error('Invalid directory');
-  const table=document.createElement('table');
+  const {people}=await service.invoke('admin.directory');
+  const table=document.createElement('table'),head=document.createElement('thead'),header=document.createElement('tr');
   table.style.cssText='width:100%;font-size:.82rem;border-collapse:collapse;margin-top:12px';
-  const head=document.createElement('thead'),header=document.createElement('tr');
   for(const name of ['Name','Email','Account',...spaces]){
-   const th=document.createElement('th');th.textContent=name;th.style.cssText='text-align:left;padding:7px;border-bottom:1px solid #60758e';header.append(th);
+   const th=document.createElement('th');th.scope='col';th.textContent=name;header.append(th);
   }
-  head.append(header);table.append(head);
-  const body=document.createElement('tbody');
-  for(const person of data.users){
-   if(!person||typeof person.name!=='string'||typeof person.email!=='string'||
-      !['verified_active','pending_or_inactive','not_configured'].includes(person.accountStatus)||
-      !person.workspaceRoles||spaces.some(w=>!['Admin','User','None'].includes(person.workspaceRoles[w])))throw Error('Invalid user record');
-   const tr=document.createElement('tr');tr.dataset.accountStatus=person.accountStatus;
-   for(const value of [person.name,person.email,person.accountStatus,...spaces.map(w=>person.workspaceRoles[w])]){
+  head.append(header);table.append(head);const body=document.createElement('tbody');
+  const counts={verified_active:0,pending_or_inactive:0,not_configured:0};
+  for(const p of people){
+   const tr=document.createElement('tr');tr.dataset.accountStatus=p.status;counts[p.status]++;
+   for(const value of [p.name,p.email,p.status,...spaces.map(w=>p.roles[w])]){
     const td=document.createElement('td');td.textContent=value;td.style.cssText='padding:7px;border-bottom:1px solid #34465f;vertical-align:top';tr.append(td);
    }
    body.append(tr);
   }
-  table.append(body);
-  const host=el('directoryResults');
-  host.append(table);host.hidden=false;
-  const counts={verified_active:0,pending_or_inactive:0,not_configured:0};
-  for(const person of data.users)counts[person.accountStatus]++;
+  table.append(body);el('directoryResults').append(table);el('directoryResults').hidden=false;
   el('directorySummary').textContent='Verified and active: '+counts.verified_active+' · Pending or inactive: '+counts.pending_or_inactive+' · Not configured: '+counts.not_configured;
-  el('directorySummary').hidden=false;el('directoryFilters').hidden=false;
-  filterDirectory();
- }catch(e){clearDirectory();el('directoryStatus').textContent='Directory unavailable or response failed validation.';}
+  el('directorySummary').hidden=false;el('directoryFilters').hidden=false;filterDirectory();
+ }catch(e){clearDirectory();el('directoryStatus').textContent=e.message==='Read service disabled'?'Admin directory is disabled in staging.':e.message==='Read permission denied'?'Directory permission denied.':'Directory unavailable or response failed validation.';}
 }
 async function checkAdminAccess(){
- if(!token){state('request');return;}
- const target=el('adminAccess');
- target.textContent='Checking read-only Admin permissions…';
- try{
-  const response=await fetch('https://github-private-workspaces-v2-staging.hemanth2355.workers.dev/__v2/admin/status',{
-   method:'POST',mode:'cors',cache:'no-store',credentials:'omit',referrerPolicy:'no-referrer',
-   headers:{'Content-Type':'application/json'},body:JSON.stringify({token})
-  });
-  if(response.status===503){target.textContent='Admin read-only service is disabled in staging.';return;}
-  if(response.status===403){target.textContent='Admin read-only access was denied.';return;}
-  if(!response.ok)throw Error('Unavailable');
-  const v=await response.json();
-  if(v?.ok===true&&v.authenticated===true&&v.adminReadOnly===true&&
-     Number.isSafeInteger(v.directoryCount)&&v.directoryCount>=0&&v.directoryCount<=500&&
-     v.policyEditingEnabled===false&&v.accountMutationEnabled===false){
-   target.textContent='Read-only Admin access verified. Registered people: '+v.directoryCount+'.';
-  }else{target.textContent='Admin read-only access could not be verified.';}
- }catch(e){target.textContent='Admin read-only service is unavailable.';}
+ const target=el('adminAccess');target.textContent='Checking read-only Admin permissions…';
+ try{const v=await service.invoke('admin.status');target.textContent='Read-only Admin access verified. Registered people: '+v.directoryCount+'.';}
+ catch(e){target.textContent=e.message==='Read service disabled'?'Admin read-only service is disabled in staging.':e.message==='Read permission denied'?'Admin read-only access was denied.':'Admin read-only service is unavailable.';}
 }
 el('requestButton').onclick=()=>run(async()=>{
- await call('request',{});state('verify');
+ const r=await call('request',{});if(r?.ok!==true)throw Error('Request rejected');state('verify');
  message('If sign-in is available, check the registered Admin mailbox. The code expires after 10 minutes.');
 });
-el('verifyButton').onclick=()=>run(async()=>{
+el('verify').onsubmit=event=>{event.preventDefault();return run(async()=>{
  const code=el('code').value;
  if(code.length!==32){message('Enter the complete 32-character code.');return}
  const result=await call('complete',{code});
  el('code').value='';
- if(result.ok===true&&/^[a-f0-9]{96}$/i.test(result.token)){
-  token=result.token;
+ if(result.ok===true&&typeof result.token==='string'&&/^[a-f0-9]{96}$/i.test(result.token)&&Number.isSafeInteger(result.expiresInSeconds)&&result.expiresInSeconds>=1&&result.expiresInSeconds<=1800){
+  clearSession();token=result.token;expiresAt=Date.now()+result.expiresInSeconds*1000;
+  expiryTimer=setTimeout(()=>{clearSession();message('Session expired. Sign in again.');},result.expiresInSeconds*1000);
   try{
    await verifySession();
    const seconds=Number(result.expiresInSeconds);
    el('expires').textContent=Number.isFinite(seconds)&&seconds>0?'Session lifetime: '+Math.ceil(seconds/60)+' minutes':'Session is temporary.';
    message('Email code confirmed and session authenticated.');
-  }catch(e){token=null;state('request');message('The sign-in session could not be verified.');}
+  }catch(e){clearSession();message('The sign-in session could not be verified.');}
  }
- else{message('That code was invalid, used, or expired.');}
-});
+ else{clearSession();message('That code was invalid, used, or expired.');}
+});};
 el('adminAccessButton').onclick=()=>run(async()=>{await checkAdminAccess()});
 el('directoryButton').onclick=()=>run(async()=>{await loadDirectory()});
 el('directorySearch').addEventListener('input',filterDirectory);
@@ -189,9 +235,15 @@ el('refreshButton').onclick=()=>run(async()=>{
  catch(e){message('Session is expired or no longer authenticated.')}
 });
 el('logoutButton').onclick=()=>run(async()=>{
- const t=token;token=null;clearDirectory();state('request');message('Signed out of this tab.');
+ const t=token;clearSession();message('Signed out of this tab.');
  if(t)try{await call('logout',{token:t})}catch(e){}
 });
+for(const [key,label] of plannedWorkspaces){
+ const b=document.createElement('button');b.type='button';b.textContent=label;b.dataset.workspace=key;b.onclick=()=>showWorkspace(key);el('workspaceNavigation').append(b);
+}
+document.addEventListener('visibilitychange',()=>{if(token&&Date.now()>=expiresAt){clearSession();message('Session expired. Sign in again.');}});
+window.addEventListener('pagehide',clearSession);
+showWorkspace('overview');
 })();
 </script>
 </body>
