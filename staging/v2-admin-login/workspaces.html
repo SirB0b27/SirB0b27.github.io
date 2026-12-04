@@ -5,8 +5,8 @@
 <style>
 :root{color-scheme:dark;--bg:#10121e;--panel:#1b1b30;--panel2:#252640;--text:#f5f3ff;--muted:#bdbae1;--accent:#9877ff;--border:#484263}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);font:15px system-ui,-apple-system,Segoe UI,sans-serif;color:var(--text)}
-#app{display:grid;grid-template-columns:240px minmax(0,1fr);min-height:100vh}aside{padding:24px 16px;background:#171625;border-right:1px solid var(--border)}
-main{padding:28px;max-width:1250px;width:100%;margin:auto}h1{font-size:1.8rem;margin:0 0 22px}h2{font-size:1.25rem}h3{font-size:1rem}
+#app{display:grid;grid-template-columns:240px minmax(0,1fr);min-height:100vh}aside{min-width:0;padding:24px 16px;background:#171625;border-right:1px solid var(--border)}
+main{min-width:0;padding:28px;max-width:1250px;width:100%;margin:auto}h1{font-size:1.8rem;margin:0 0 22px}h2{font-size:1.25rem}h3{font-size:1rem}
 button,input,textarea,select{font:inherit;color:inherit}button{background:var(--panel2);border:1px solid var(--border);border-radius:9px;padding:10px 14px;cursor:pointer}
 button:hover,button:focus-visible{outline:2px solid var(--accent)}button.primary{background:#5e43ba;border-color:#8b73df}
 nav{display:grid;gap:4px}nav button{border:0;text-align:left;background:transparent;width:100%}nav button[aria-current="page"]{background:#302651;color:white}

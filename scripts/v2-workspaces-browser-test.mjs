@@ -82,7 +82,7 @@ try{
  await check('directory status filters use real enum values',async()=>{await frame.getByLabel('Account status',{exact:true}).selectOption('pending_or_inactive');assert.equal(await frame.getByRole('cell',{name:'synthetic@example.test',exact:true}).count(),0);await frame.getByLabel('Account status',{exact:true}).selectOption('verified_active');assert.equal(await frame.getByRole('cell',{name:'synthetic@example.test',exact:true}).count(),1)});
  for(const width of [1280,390]){
   await page.setViewportSize({width,height:1000});
-  await check('no horizontal viewport overflow '+width,async()=>{assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));const child=page.frames().find(f=>f.url().includes('workspaces.html'));assert(await child.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1))});
+  await check('no horizontal viewport overflow '+width,async()=>{assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));const child=page.frames().find(f=>f.url().includes('workspaces.html'));assert(await child.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),JSON.stringify(await child.evaluate(()=>({width:innerWidth,scroll:document.documentElement.scrollWidth,offenders:[...document.querySelectorAll('body *')].filter(e=>{const r=e.getBoundingClientRect();return r.width>0&&r.right>innerWidth+1}).slice(0,8).map(e=>({tag:e.tagName,class:e.className,width:e.getBoundingClientRect().width}))}))))});
   await page.screenshot({path:`${artifacts}/workspace-${width}.png`,fullPage:true});
  }
  await page.setViewportSize({width:1280,height:1000});readOnly=true;frame=await openPreview();await frame.getByRole('button',{name:'New character',exact:true}).waitFor();
