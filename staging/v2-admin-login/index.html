@@ -18,6 +18,7 @@ button:disabled{opacity:.55;cursor:progress}.secondary{background:transparent}#m
 nav{display:flex;gap:8px;flex-wrap:wrap;margin:20px 0}nav button{margin:0}nav [aria-current="page"]{outline:2px solid #a4c9f5}
 .workspace-card{padding:18px;border:1px solid #425b7c;border-radius:12px;margin-top:16px}.workspace-card a{color:#b4d7ff}
 @media(max-width:600px){body{padding:12px}main{padding:20px}nav button{flex:1 1 140px}}
+#workspacePreview iframe{display:block;width:100%;height:780px;border:1px solid #425b7c;border-radius:12px;margin-top:18px}#workspacePreview:empty{display:none}
 </style>
 </head>
 <body>
@@ -38,6 +39,7 @@ nav{display:flex;gap:8px;flex-wrap:wrap;margin:20px 0}nav button{margin:0}nav [a
 <p>Authenticated read-only landing preview. Account editing and Admin policy changes are <strong>not available</strong> through V2.</p>
 <nav id="workspaceNavigation" aria-label="Staging workspaces"></nav>
 <section id="workspaceInfo" class="workspace-card" aria-labelledby="workspaceTitle"><h2 id="workspaceTitle">Workspace overview</h2><p id="workspaceDescription"></p><div id="workspaceLinks"></div></section>
+<div id="workspacePreview"></div>
 <section id="adminWorkspace" hidden>
 <p id="adminAccess" aria-live="polite">Admin workspace access has not been checked.</p>
 <button id="adminAccessButton" class="secondary">Check read-only Admin access</button>
@@ -56,18 +58,18 @@ nav{display:flex;gap:8px;flex-wrap:wrap;margin:20px 0}nav button{margin:0}nav [a
 <script>
 (()=>{'use strict';
 const base='https://github-private-workspaces-v2-staging.hemanth2355.workers.dev/__v2/auth/';
-let token=null,busy=false,sessionEpoch=0,expiryTimer=null,expiresAt=0;
+let token=null,busy=false,sessionEpoch=0,expiryTimer=null,expiresAt=0,workspaceConnection=null;
 const spaces=['Portfolio','Personal','Admin','Chatting Chaunties','D&D','Friendsgiving (Future)'];
 const plannedWorkspaces=[
  ['overview','Overview','The staging adapter supports the existing read-only Admin routes. Each request still requires server authorization. Other V2 workspaces need reviewed authenticated routes.'],
  ['admin','Admin Directory','Read-only status and directory requests use the implemented staging routes. Server gates and permissions control access.'],
  ['portfolio','Portfolio','V2 integration is pending. The existing Portfolio presentation is preserved.'],
  ['personal','Personal','V2 integration is pending. The existing Personal presentation is preserved.'],
- ['birthdays','Birthdays','V2 survey routes and catalog-to-person/question validation are pending. The separate response store is prepared for manual installation.'],
- ['dnd','D&D Vault','Private storage helpers exist. Authenticated routes and the complete character-sheet interface are pending.'],
- ['legacy','Legacy Site','Private comparison snapshots are prepared. The authenticated comparison route and its feature gate still need review.'],
+ ['birthdays','Birthdays','Survey source includes trusted questions and literal-text persistence. The new staging gateway is default-off and has not been deployed.'],
+ ['dnd','D&D Vault','Versioned private storage passed isolated native tests. The gated gateway/storage editor is a candidate; complete character mechanics and PDF export remain unfinished.'],
+ ['legacy','Legacy Site','Private comparison snapshots are preserved. The default-off gateway candidate includes a read-only comparison action.'],
  ['invitations','Invitations','Invitation enrollment and delivery are unavailable here. No real emails or account changes can be initiated from this screen.'],
- ['preferences','Preferences','Authenticated preference routes and global appearance handling are pending.'],
+ ['preferences','Preferences','Validated private preference actions are in the default-off gateway candidate. This staging preview does not enable them.'],
  ['friendsgiving','Friendsgiving','This remains the final release milestone and is disabled.']
 ];
 const el=id=>document.getElementById(id),message=s=>el('message').textContent=s;
@@ -129,7 +131,54 @@ const service=Object.freeze({
   return data;
  }
 });
+
+// New gateway adapter is separate from existing Admin-read routes. The opaque
+// token stays in this closure and is never sent to the child window or storage.
+const workspaceActions=new Set(['workspace.capabilities','admin.directory','admin.legacy.compare','dnd.list','dnd.read','dnd.create','dnd.update','dnd.archive','dnd.restore','birthdays.catalog','birthdays.questions','birthdays.progress','birthdays.answer.save','profile.preferences.read','profile.preferences.save']);
+const workspaceWrites=new Set(['dnd.create','dnd.update','dnd.archive','dnd.restore','birthdays.answer.save','profile.preferences.save']);
+const workspaceService=Object.freeze({
+ async getCapabilities(){return this.invoke('workspace.capabilities')},
+ async invoke(action,params={},options={}){
+  if(!workspaceActions.has(action)||!params||typeof params!=='object'||Array.isArray(params))throw Error('Unsupported workspace action');
+  const session=requireSession(),requestId=options.requestId||crypto.randomUUID().replaceAll('-','');
+  if(!/^[a-f0-9]{32}$/.test(requestId)||new TextEncoder().encode(JSON.stringify(params)).byteLength>179000)throw Error('Invalid workspace request');
+  let response;try{response=await post(base.replace('/auth/','/workspace'),{action,params,requestId,token:session.token})}
+  catch(e){const error=Error('Workspace unavailable');error.code=workspaceWrites.has(action)?'RECONCILIATION_REQUIRED':'UNAVAILABLE';throw error}
+  if(!current(session))throw Error('Stale session');
+  const raw=await response.text();if(!current(session)||new TextEncoder().encode(raw).byteLength>220000)throw Error('Invalid workspace response');
+  let result;try{result=JSON.parse(raw)}catch(e){throw Error('Invalid workspace response')}
+  if(response.status===401){clearSession();const e=Error('Session expired');e.code='UNAUTHENTICATED';throw e}
+  if(!response.ok||result?.ok!==true){const e=Error('Workspace unavailable');e.code=['DISABLED','FORBIDDEN','UNAUTHENTICATED','BUSY','CONFLICT','RECONCILIATION_REQUIRED'].includes(result?.code)?result.code:workspaceWrites.has(action)?'RECONCILIATION_REQUIRED':'UNAVAILABLE';throw e}
+  if(result.requestId!==requestId||!Object.prototype.hasOwnProperty.call(result,'data'))throw Error('Invalid workspace response');
+  const value=result.data;
+  if(action==='workspace.capabilities'&&(!value||value.contract!=='workspace.v1'||!Array.isArray(value.actions)||new Set(value.actions).size!==value.actions.length||value.actions.some(a=>!workspaceActions.has(a))||['admin','legacy','dnd','birthdays','preferences','portfolio','personal','invitations','friendsgiving'].some(k=>typeof value[k]!=='boolean')||value.invitations||value.friendsgiving||value.portfolio||value.personal))throw Error('Invalid workspace capabilities');
+  return value;
+ }
+});
+function disposeWorkspace(){
+ if(workspaceConnection){workspaceConnection.port.postMessage({type:'expired'});workspaceConnection.port.close();workspaceConnection=null}
+ el('workspacePreview').replaceChildren();
+}
+function openWorkspacePreview(page){
+ requireSession();disposeWorkspace();const session=requireSession(),frame=document.createElement('iframe');
+ frame.title='V2 workspace staging preview';frame.referrerPolicy='no-referrer';frame.src='workspaces.html#'+page;
+ frame.onload=()=>{
+  if(!current(session)||!frame.isConnected)return;const channel=new MessageChannel(),port=channel.port1,seen=new Set();let inFlight=0;
+  workspaceConnection={port,frame};port.onmessage=async({data})=>{
+   if(!current(session)||workspaceConnection?.port!==port)return;
+   const valid=data&&Object.keys(data).sort().join(',')==='action,id,params,requestId'&&typeof data.id==='string'&&/^[a-f0-9]{32}$/.test(data.id)&&typeof data.requestId==='string'&&/^[a-f0-9]{32}$/.test(data.requestId)&&workspaceActions.has(data.action)&&!seen.has(data.id)&&seen.size<500&&inFlight<8;
+   if(!valid){if(data&&typeof data.id==='string')port.postMessage({id:data.id,ok:false,code:'FORBIDDEN'});return}
+   seen.add(data.id);inFlight++;
+   try{const value=await workspaceService.invoke(data.action,data.params,{requestId:data.requestId});if(current(session)&&workspaceConnection?.port===port)port.postMessage({id:data.id,ok:true,data:value})}
+   catch(e){if(current(session)&&workspaceConnection?.port===port)port.postMessage({id:data.id,ok:false,code:e.code||'UNAVAILABLE'})}
+   finally{inFlight--}
+  };
+  frame.contentWindow.postMessage({type:'v2.workspace.connect'},location.origin,[channel.port2]);
+ };
+ el('workspacePreview').append(frame);
+}
 function showWorkspace(key){
+ disposeWorkspace();
  const item=plannedWorkspaces.find(x=>x[0]===key)||plannedWorkspaces[0];
  el('workspaceTitle').textContent=item[1];el('workspaceDescription').textContent=item[2];
  el('adminWorkspace').hidden=item[0]!=='admin';
@@ -141,6 +190,7 @@ function showWorkspace(key){
   link.href='https://script.google.com/macros/s/AKfycbwktRN7wZNTEOQ4Hn_46BTtroswpBwEXjfBQJ05jF07YgSso4dB7Hu6jk_CrP8AFjjZIA/exec?workspace='+item[1];
   link.target='_blank';link.rel='noopener noreferrer';links.append(link);
  }
+ if(['overview','birthdays','dnd','legacy','preferences'].includes(item[0])){const b=document.createElement('button');b.type='button';b.textContent='Open V2 storage preview';b.onclick=()=>openWorkspacePreview(item[0]==='overview'?'dashboard':item[0]);links.append(b)}
 }
 async function run(fn){
  if(busy)return;busy=true;

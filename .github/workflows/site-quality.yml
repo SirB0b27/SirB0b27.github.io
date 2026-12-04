@@ -44,6 +44,17 @@ jobs:
       - name: Browser-test every resume template
         run: node scripts/resume-layout-browser-test.mjs
 
+      - name: Test V2 workspace candidate with mocked services
+        run: node scripts/v2-workspaces-browser-test.mjs
+
+      - name: Upload V2 workspace test evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: v2-workspace-browser-tests
+          path: artifacts/v2-workspaces/
+          if-no-files-found: ignore
+
       - name: Upload resume layout screenshots
         if: always()
         uses: actions/upload-artifact@v4
@@ -51,3 +62,4 @@ jobs:
           name: resume-layout-screenshots
           path: artifacts/resume-layouts/
           if-no-files-found: ignore
+
